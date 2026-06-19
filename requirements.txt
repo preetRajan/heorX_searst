@@ -1,0 +1,9 @@
+streamlit
+pandas
+gspread
+google-auth
+thefuzz
+openai
+groq
+altair
+biopython
