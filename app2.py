@@ -17,24 +17,10 @@ Entrez.email = "heorx.ai.screener@example.com"  # NCBI requires an email for Ent
 
 st.markdown("""
 <style>
-    .block-container {
-        padding-top: 2rem;
-        padding-bottom: 2rem;
-        font-family: 'Inter', sans-serif;
-    }
-    .stButton>button {
-        border-radius: 4px;
-        font-weight: 500;
-        border: 1px solid #dcdcdc;
-    }
-    .stTabs [data-baseweb="tab-list"] {
-        gap: 2rem;
-    }
-    .stTabs [data-baseweb="tab"] {
-        height: 50px;
-        font-size: 1.15rem;
-        font-weight: 700;
-    }
+    .block-container { padding-top: 2rem; padding-bottom: 2rem; font-family: 'Inter', sans-serif; }
+    .stButton>button { border-radius: 4px; font-weight: 500; border: 1px solid #dcdcdc; }
+    .stTabs [data-baseweb="tab-list"] { gap: 2rem; }
+    .stTabs [data-baseweb="tab"] { height: 50px; font-size: 1.15rem; font-weight: 700; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -74,25 +60,23 @@ with st.sidebar:
     st.divider()
     
     st.header("Database Connection")
-    credentials_file = st.file_uploader("Upload credentials.json", type=["json"])
     sheet_url_default = "https://docs.google.com/spreadsheets/d/1VCEapxI1H30xWIJwheUr7sH7fOk7oLdPQmqQWueynG0/edit"
     sheet_url = st.text_input("Google Sheet URL", value=sheet_url_default)
     
     if st.button("Connect & Load Data", use_container_width=True):
-        if credentials_file is not None:
-            try:
-                creds_dict = json.load(credentials_file)
-                scopes = [
-                    "https://www.googleapis.com/auth/spreadsheets",
-                    "https://www.googleapis.com/auth/drive"
-                ]
-                creds = Credentials.from_service_account_info(creds_dict, scopes=scopes)
-                st.session_state.gc = gspread.authorize(creds)
-                st.success("Database linked successfully.")
-            except Exception as e:
-                st.error(f"Connection Error: {e}")
-        else:
-            st.warning("Credentials file required.")
+        try:
+            # Read directly from Streamlit Secrets
+            creds_dict = st.secrets["gcp_service_account"]
+            
+            scopes = [
+                "https://www.googleapis.com/auth/spreadsheets",
+                "https://www.googleapis.com/auth/drive"
+            ]
+            creds = Credentials.from_service_account_info(creds_dict, scopes=scopes)
+            st.session_state.gc = gspread.authorize(creds)
+            st.success("Database linked successfully.")
+        except Exception as e:
+            st.error(f"Connection Error: {e}")
 
 # --- Helper Functions ---
 def get_llm_response(prompt, system_prompt="You are an expert medical librarian and precise data extraction tool."):
@@ -130,24 +114,28 @@ with tab_strategy:
     st.subheader("Define SLR/TLR Objective")
     objective = st.text_area("Research Objective", height=100, placeholder="e.g., Evaluate the efficacy of physical therapy in adult early-onset Parkinson's patients...")
     
-    if st.button("Generate Strategy & Boolean Strings", type="primary", help="Uses LLM to generate strict inclusion/exclusion criteria and 5 PubMed boolean strings."):
-        with st.spinner("Generating Criteria & Boolean Strings..."):
+    col_str1, col_str2 = st.columns([1, 3])
+    with col_str1:
+        num_strings = st.number_input("How many search strings to generate?", min_value=1, max_value=10, value=5)
+        
+    if st.button("Generate Strategy & Boolean Strings", type="primary", help="Uses LLM to generate strict PICOST criteria and PubMed boolean strings."):
+        with st.spinner("Generating PICOST Criteria & Boolean Strings..."):
             prompt = f"""
             Based on the following research objective: "{objective}"
             
-            TASK 1: Formulate formal Inclusion and Exclusion Criteria. Ensure they are mutually exclusive.
-            TASK 2: Create EXACTLY 5 distinct Boolean search strings for PubMed. They MUST range from very broad (high recall) to highly specific (high precision).
+            TASK 1: Formulate formal Inclusion and Exclusion Criteria strictly using the PICOST framework (Population, Intervention, Comparator, Outcome, Study design, Timeframe).
+            Ensure the criteria are in plain English text (NOT nested objects).
+            
+            TASK 2: Create EXACTLY {num_strings} distinct Boolean search strings for PubMed. 
+            They MUST range progressively from very broad (high recall) to highly specific (high precision).
             
             Return ONLY strict JSON format:
             {{
-                "inclusion_criteria": "...",
-                "exclusion_criteria": "...",
+                "inclusion_criteria": "Population: ...\\nIntervention: ...\\nComparator: ...\\nOutcome: ...\\nStudy Design: ...\\nTimeframe: ...",
+                "exclusion_criteria": "Population: ...\\nIntervention: ...\\nComparator: ...\\nOutcome: ...\\nStudy Design: ...\\nTimeframe: ...",
                 "strategies": [
-                    {{"name": "Strategy 1 (Very Broad)", "string": "..."}},
-                    {{"name": "Strategy 2 (Broad)", "string": "..."}},
-                    {{"name": "Strategy 3 (Moderate)", "string": "..."}},
-                    {{"name": "Strategy 4 (Specific)", "string": "..."}},
-                    {{"name": "Strategy 5 (Highly Specific)", "string": "..."}}
+                    {{"name": "Strategy 1 (Broad)", "string": "..."}},
+                    ... up to {num_strings} strategies
                 ]
             }}
             """
@@ -155,20 +143,20 @@ with tab_strategy:
             if resp:
                 try:
                     res_json = json.loads(resp)
-                    st.session_state.generated_criteria["inclusion"] = res_json.get("inclusion_criteria", "")
-                    st.session_state.generated_criteria["exclusion"] = res_json.get("exclusion_criteria", "")
+                    st.session_state.generated_criteria["inclusion"] = str(res_json.get("inclusion_criteria", ""))
+                    st.session_state.generated_criteria["exclusion"] = str(res_json.get("exclusion_criteria", ""))
                     st.session_state.strategies = res_json.get("strategies", [])
                     st.success("Strategy Generation Complete.")
                 except json.JSONDecodeError:
                     st.error("Data parse failure from LLM.")
     
     if st.session_state.strategies:
-        st.markdown("### Generated Strategy")
+        st.markdown("### Generated PICOST Strategy")
         col1, col2 = st.columns(2)
-        col1.text_area("Inclusion Criteria", st.session_state.generated_criteria["inclusion"], height=150)
-        col2.text_area("Exclusion Criteria", st.session_state.generated_criteria["exclusion"], height=150)
+        col1.text_area("Inclusion Criteria (PICOST)", st.session_state.generated_criteria["inclusion"], height=200)
+        col2.text_area("Exclusion Criteria (PICOST)", st.session_state.generated_criteria["exclusion"], height=200)
         
-        st.markdown("### Boolean Strings")
+        st.markdown(f"### {len(st.session_state.strategies)} Boolean Strings")
         for s in st.session_state.strategies:
             st.code(f"{s['name']}:\n{s['string']}", language="text")
 
@@ -179,8 +167,8 @@ with tab_analytics:
     if not st.session_state.strategies:
         st.info("Please generate strategies in Tab 1 first.")
     else:
-        if st.button("Analyze Hit Counts (PubMed API)", help="Silently queries PubMed to test the boolean strings and retrieve hit counts."):
-            with st.spinner("Querying PubMed for all 5 strategies... (Rate limited to avoid IP bans)"):
+        if st.button("Analyze Hit Counts (PubMed API)", help="Silently queries PubMed to retrieve hit counts."):
+            with st.spinner("Querying PubMed for all strategies..."):
                 st.session_state.hit_counts = {}
                 for strat in st.session_state.strategies:
                     try:
@@ -188,7 +176,7 @@ with tab_analytics:
                         record = Entrez.read(handle)
                         handle.close()
                         st.session_state.hit_counts[strat['name']] = int(record['Count'])
-                        time.sleep(0.35) # PubMed rate limit respect
+                        time.sleep(0.35)
                     except Exception as e:
                         st.session_state.hit_counts[strat['name']] = 0
                         st.error(f"Error querying {strat['name']}: {e}")
@@ -208,75 +196,89 @@ with tab_analytics:
         st.markdown("#### Select & Fetch Articles")
         
         strat_names = [s['name'] for s in st.session_state.strategies]
-        selected_strat_name = st.selectbox("Select Strategy to Execute", strat_names)
-        selected_string = next((s['string'] for s in st.session_state.strategies if s['name'] == selected_strat_name), "")
         
-        final_string = st.text_area("Final Boolean String (Editable)", value=selected_string, height=100)
+        # Multi-select for downloading multiple strings at once
+        selected_strat_names = st.multiselect(
+            "Select one or more Strategies to Execute", 
+            options=strat_names, 
+            default=[strat_names[0]] if strat_names else []
+        )
         
-        # Max results limit to prevent hanging the API
-        max_results = st.slider("Maximum articles to download", min_value=10, max_value=2000, value=100, step=10, help="High numbers take longer due to API rate limits.")
+        max_results = st.slider("Maximum articles to download PER STRATEGY", min_value=10, max_value=2000, value=100, step=10)
         
         if st.button("Fetch Articles from PubMed", type="primary"):
-            with st.spinner(f"Fetching up to {max_results} articles... Please wait."):
-                try:
-                    handle = Entrez.esearch(db="pubmed", term=final_string, retmax=max_results)
-                    record = Entrez.read(handle)
-                    handle.close()
-                    id_list = record["IdList"]
+            if not selected_strat_names:
+                st.warning("Please select at least one strategy.")
+            else:
+                with st.spinner("Fetching articles... Please wait."):
+                    all_extracted_data = []
                     
-                    if not id_list:
-                        st.warning("No articles found for this query.")
+                    for s_name in selected_strat_names:
+                        selected_string = next((s['string'] for s in st.session_state.strategies if s['name'] == s_name), "")
+                        
+                        try:
+                            st.info(f"Querying: {s_name}")
+                            handle = Entrez.esearch(db="pubmed", term=selected_string, retmax=max_results)
+                            record = Entrez.read(handle)
+                            handle.close()
+                            id_list = record["IdList"]
+                            
+                            if id_list:
+                                batch_size = 100
+                                progress_bar = st.progress(0, text=f"Downloading {len(id_list)} articles for {s_name}...")
+                                
+                                for i in range(0, len(id_list), batch_size):
+                                    batch_ids = id_list[i:i+batch_size]
+                                    fetch_handle = Entrez.efetch(db="pubmed", id=",".join(batch_ids), retmode="xml")
+                                    xml_data = fetch_handle.read()
+                                    fetch_handle.close()
+                                    
+                                    root = ET.fromstring(xml_data)
+                                    for article in root.findall(".//PubmedArticle"):
+                                        pmid = article.findtext(".//PMID", default="")
+                                        title = article.findtext(".//ArticleTitle", default="")
+                                        
+                                        abstract_texts = article.findall(".//AbstractText")
+                                        abstract = " ".join([t.text for t in abstract_texts if t.text])
+                                        
+                                        year = article.findtext(".//PubDate/Year", default="")
+                                        
+                                        authors = []
+                                        for author in article.findall(".//Author"):
+                                            last_name = author.findtext("LastName", default="")
+                                            initials = author.findtext("Initials", default="")
+                                            if last_name:
+                                                authors.append(f"{last_name} {initials}".strip())
+                                        authors_str = ", ".join(authors)
+                                        
+                                        doi = article.findtext(".//ArticleId[@IdType='doi']", default="")
+                                        
+                                        all_extracted_data.append({
+                                            "Study ID": f"PMID-{pmid}",
+                                            "Title": title,
+                                            "Abstract": abstract,
+                                            "Year": year,
+                                            "Authors": authors_str,
+                                            "DOI": doi,
+                                            "Search String": s_name  # Label which strategy found it
+                                        })
+                                    
+                                    progress_bar.progress(min(1.0, (i + batch_size) / len(id_list)))
+                                    time.sleep(0.35)
+                                    
+                                progress_bar.empty()
+                        except Exception as e:
+                            st.error(f"PubMed API Error for {s_name}: {e}")
+                    
+                    if all_extracted_data:
+                        # Combine and drop duplicates based on PMID
+                        df_raw = pd.DataFrame(all_extracted_data)
+                        df_clean = df_raw.drop_duplicates(subset=["Study ID"], keep="first")
+                        
+                        st.session_state.df_extracted = df_clean
+                        st.success(f"Successfully downloaded {len(df_clean)} unique articles across {len(selected_strat_names)} strategies!")
                     else:
-                        st.info(f"Found {len(id_list)} articles. Downloading data in batches...")
-                        batch_size = 100
-                        extracted_data = []
-                        
-                        progress_bar = st.progress(0, text="Downloading article data...")
-                        for i in range(0, len(id_list), batch_size):
-                            batch_ids = id_list[i:i+batch_size]
-                            fetch_handle = Entrez.efetch(db="pubmed", id=",".join(batch_ids), retmode="xml")
-                            xml_data = fetch_handle.read()
-                            fetch_handle.close()
-                            
-                            root = ET.fromstring(xml_data)
-                            for article in root.findall(".//PubmedArticle"):
-                                pmid = article.findtext(".//PMID", default="")
-                                title = article.findtext(".//ArticleTitle", default="")
-                                
-                                abstract_texts = article.findall(".//AbstractText")
-                                abstract = " ".join([t.text for t in abstract_texts if t.text])
-                                
-                                year = article.findtext(".//PubDate/Year", default="")
-                                
-                                authors = []
-                                for author in article.findall(".//Author"):
-                                    last_name = author.findtext("LastName", default="")
-                                    initials = author.findtext("Initials", default="")
-                                    if last_name:
-                                        authors.append(f"{last_name} {initials}".strip())
-                                authors_str = ", ".join(authors)
-                                
-                                doi = article.findtext(".//ArticleId[@IdType='doi']", default="")
-                                
-                                extracted_data.append({
-                                    "Study ID": f"PMID-{pmid}",
-                                    "Title": title,
-                                    "Abstract": abstract,
-                                    "Year": year,
-                                    "Authors": authors_str,
-                                    "DOI": doi,
-                                    "Search String": final_string
-                                })
-                            
-                            progress_bar.progress(min(1.0, (i + batch_size) / len(id_list)), text=f"Downloaded {len(extracted_data)} articles...")
-                            time.sleep(0.35) # Strict rate limit respect
-                            
-                        progress_bar.empty()
-                        st.session_state.df_extracted = pd.DataFrame(extracted_data)
-                        st.success(f"Successfully downloaded {len(extracted_data)} articles!")
-                        
-                except Exception as e:
-                    st.error(f"PubMed API Error: {e}")
+                        st.warning("No articles found across selected strategies.")
 
 # --- TAB 3: Google Sheets Sync ---
 with tab_sync:
@@ -308,8 +310,12 @@ with tab_sync:
                             df_combined = df_combined.drop_duplicates(subset=["Study ID"], keep="last")
                             
                         df_combined = df_combined.fillna("")
+                        
+                        # BUG FIX: Cast entirely to string before uploading to prevent APIError [400]
+                        df_safe = df_combined.astype(str)
+                        
                         ws_screening.clear()
-                        ws_screening.update([df_combined.columns.values.tolist()] + df_combined.values.tolist())
+                        ws_screening.update([df_safe.columns.values.tolist()] + df_safe.values.tolist())
                         
                         # 2. Update Inclusion/Exclusion Criteria sheet
                         try:
@@ -317,10 +323,13 @@ with tab_sync:
                         except:
                             ws_criteria = sh.add_worksheet(title="Inclusion/Exclusion Criteria", rows="100", cols="20")
                             
+                        # Use all executed search strings comma separated if multiple
+                        executed_strings = ", ".join(df_new["Search String"].unique()) if not df_new.empty else ""
+                        
                         crit_df = pd.DataFrame([{
                             "Inclusion Criteria": st.session_state.generated_criteria["inclusion"],
                             "Exclusion Criteria": st.session_state.generated_criteria["exclusion"],
-                            "Search String (Keyword)": df_new["Search String"].iloc[0] if not df_new.empty else ""
+                            "Search String (Keyword)": executed_strings
                         }])
                         
                         old_crit_data = pd.DataFrame(ws_criteria.get_all_records())
@@ -329,8 +338,11 @@ with tab_sync:
                                 if col not in crit_df.columns:
                                     crit_df[col] = old_crit_data[col].iloc[0] if len(old_crit_data) > 0 else ""
                                     
+                        # BUG FIX: Cast entirely to string
+                        crit_safe = crit_df.astype(str)
+                        
                         ws_criteria.clear()
-                        ws_criteria.update([crit_df.columns.values.tolist()] + crit_df.values.tolist())
+                        ws_criteria.update([crit_safe.columns.values.tolist()] + crit_safe.values.tolist())
                         
                         st.success("Successfully pushed new articles and criteria to Google Sheets!")
                     except Exception as e:
